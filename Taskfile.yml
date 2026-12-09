@@ -1,0 +1,54 @@
+version: "3"
+
+env:
+  CARGO_TERM_COLOR: auto
+
+tasks:
+  fmt:
+    desc: Check Rust formatting across workspace and GPUI crate
+    cmds:
+      - cargo fmt --all -- --check
+      - cargo fmt --manifest-path crates/goxlr-mini-ui/Cargo.toml -- --check
+
+  lint:
+    desc: Run strict Clippy checks across workspace and GPUI crate
+    cmds:
+      - cargo clippy --workspace --all-targets -- -D warnings
+      - cargo clippy --manifest-path crates/goxlr-mini-ui/Cargo.toml --all-targets -- -D warnings
+
+  test:
+    desc: Run unit, MockUsbTransport, Unix-socket IPC, and UI model tests
+    cmds:
+      - cargo test --workspace
+      - cargo test --manifest-path crates/goxlr-mini-ui/Cargo.toml
+
+  proof:
+    desc: Run Kani formal verification proofs for goxlr-mini-proto
+    cmds:
+      - cargo kani --package goxlr-mini-proto
+
+  build:
+    desc: Build release binaries for daemon, CLI, and Wayland GPUI app
+    cmds:
+      - cargo build --release --workspace
+      - cargo build --release --manifest-path crates/goxlr-mini-ui/Cargo.toml
+
+  install:
+    desc: Install goxlr-minid, goxlrctl, and goxlr-mini-ui into ~/.cargo/bin and ~/.local/bin
+    cmds:
+      - cargo install --path crates/goxlr-mini-daemon --locked --force
+      - cargo install --path crates/goxlr-mini-cli --locked --force
+      - cargo install --path crates/goxlr-mini-ui --locked --force
+      - mkdir -p ~/.local/bin
+      - ln -sf ~/.cargo/bin/goxlr-minid ~/.local/bin/goxlr-minid
+      - ln -sf ~/.cargo/bin/goxlrctl ~/.local/bin/goxlrctl
+      - ln -sf ~/.cargo/bin/goxlr-mini-ui ~/.local/bin/goxlr-mini-ui
+
+  check:
+    desc: Run full verification gate (fmt, lint, test, Kani proofs, release build)
+    cmds:
+      - task: fmt
+      - task: lint
+      - task: test
+      - task: proof
+      - task: build

@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/goxlr-mini-proto",
+    "crates/goxlr-mini-usb",
+    "crates/goxlr-mini-daemon",
+    "crates/goxlr-mini-cli",
+]
+exclude = ["crates/goxlr-mini-ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.dependencies]
+clap = { version = "4", features = ["derive"] }
+nusb = "0.2.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.8"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

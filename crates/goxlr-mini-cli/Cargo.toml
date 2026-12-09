@@ -1,0 +1,17 @@
+[package]
+name = "goxlr-mini-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "goxlrctl"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+goxlr-mini-proto = { path = "../goxlr-mini-proto" }
+serde_json.workspace = true

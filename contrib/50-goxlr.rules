@@ -1,0 +1,2 @@
+# User-seat permission rule for TC-Helicon GoXLR Mini (VID 1220, PID 8fe4)
+SUBSYSTEM=="usb", ATTR{idVendor}=="1220", ATTR{idProduct}=="8fe4", TAG+="uaccess"

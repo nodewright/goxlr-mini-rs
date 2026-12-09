@@ -1,0 +1,13 @@
+[package]
+name = "goxlr-mini-usb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+goxlr-mini-proto = { path = "../goxlr-mini-proto" }
+nusb.workspace = true
+thiserror.workspace = true

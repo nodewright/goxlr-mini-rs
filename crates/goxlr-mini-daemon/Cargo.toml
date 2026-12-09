@@ -1,0 +1,19 @@
+[package]
+name = "goxlr-mini-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "goxlr-minid"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+goxlr-mini-proto = { path = "../goxlr-mini-proto" }
+goxlr-mini-usb = { path = "../goxlr-mini-usb" }
+serde_json.workspace = true
+thiserror.workspace = true

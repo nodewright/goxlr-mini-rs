@@ -1,0 +1,116 @@
+//! Formal Kani proofs for `goxlr-mini-proto` wire invariants and soft-pickup safety.
+
+use crate::constants::DCP_MAX_BODY_LEN;
+use crate::dcp::{DcpCategory, DcpHeader, ProtoError, validate_raw_category};
+use crate::firmware::FirmwareVersion;
+use crate::lighting::{MiniAnimationMode, decode_wire_animation_mode, encode_animation_mode};
+use crate::mixer::{RoutingRow, encode_routing_row_fixed};
+use crate::soft_pickup::{FaderPickupState, PICKUP_DEADBAND};
+
+#[kani::proof]
+fn proof_dcp_header_roundtrip_and_body_bounds() {
+    let command_id: u32 = kani::any();
+    let body_len: u16 = kani::any();
+    let command_index: u16 = kani::any();
+    let status: u32 = kani::any();
+
+    let hdr = DcpHeader {
+        command_id,
+        body_len,
+        command_index,
+        status,
+    };
+    let wire = hdr.encode();
+    let decoded = DcpHeader::decode(&wire);
+
+    if usize::from(body_len) > DCP_MAX_BODY_LEN {
+        assert!(matches!(decoded, Err(ProtoError::BodyTooLarge(n)) if n == usize::from(body_len)));
+    } else {
+        assert!(matches!(decoded, Ok(h) if h == hdr));
+    }
+}
+
+#[kani::proof]
+fn proof_opcode_allowlist_rejects_full_and_flash() {
+    let raw: u16 = kani::any();
+    let res = validate_raw_category(raw);
+    if matches!(raw, 0x802 | 0x80a | 0x811 | 0x814) {
+        assert!(matches!(res, Err(ProtoError::FullOnlyOpcodeRejected(r)) if r == raw));
+    }
+    if matches!(raw, 0x004 | 0x810) {
+        assert!(matches!(res, Err(ProtoError::FlashOpcodeRejected(r)) if r == raw));
+    }
+    if let Ok(cat) = res {
+        assert_eq!(cat.as_u16(), raw);
+        let _: DcpCategory = cat;
+    }
+}
+
+#[kani::proof]
+fn proof_routing_payload_length_invariant() {
+    let major: u16 = kani::any();
+    let minor: u16 = kani::any();
+    let patch: u16 = kani::any();
+    let build: u16 = kani::any();
+    let fw = FirmwareVersion::new(major, minor, patch, build);
+
+    let row = RoutingRow {
+        headphones: kani::any(),
+        broadcast_mix: kani::any(),
+        line_out: kani::any(),
+        chat_mic: kani::any(),
+        sampler: kani::any(),
+        mix2: kani::any(),
+    };
+    let (buf, len) = encode_routing_row_fixed(&fw, &row);
+    if fw.supports_mix2_routing() {
+        assert_eq!(len, 26);
+        assert!(buf.len() >= len);
+    } else {
+        assert_eq!(len, 22);
+        assert!(buf.len() >= len);
+    }
+}
+
+#[kani::proof]
+fn proof_animation_rejects_ripple_and_clamps_mods() {
+    let wire_mode: u8 = kani::any();
+    let decoded = decode_wire_animation_mode(wire_mode);
+    if wire_mode >= 5 {
+        assert_eq!(decoded, Err(ProtoError::RippleAnimationUnsupported));
+    }
+
+    let mode = match wire_mode % 5 {
+        0 => MiniAnimationMode::None,
+        1 => MiniAnimationMode::RetroRainbow,
+        2 => MiniAnimationMode::RainbowDark,
+        3 => MiniAnimationMode::RainbowBright,
+        _ => MiniAnimationMode::Simple,
+    };
+    let m1: u8 = kani::any();
+    let m2: u8 = kani::any();
+    let waterfall: bool = kani::any();
+    let out = encode_animation_mode(mode, m1, m2, waterfall);
+    assert!(out[1] <= 4);
+    assert!(out[2] <= 100);
+    assert!(out[3] <= 100);
+}
+
+#[kani::proof]
+fn proof_soft_pickup_no_sudden_jump_before_crossing() {
+    let target: u8 = kani::any();
+    kani::assume(target > 20 && target < 235);
+    let mut state = FaderPickupState::new(target, false);
+
+    // Move physical pot strictly below deadband twice without crossing target.
+    let hw1: u8 = kani::any();
+    let hw2: u8 = kani::any();
+    kani::assume(hw1 < target - PICKUP_DEADBAND);
+    kani::assume(hw2 < target - PICKUP_DEADBAND);
+
+    assert_eq!(state.on_hardware_sample(hw1), None);
+    assert!(!state.latched);
+    assert_eq!(state.on_hardware_sample(hw2), None);
+    assert!(!state.latched);
+    assert_eq!(state.target, target);
+}

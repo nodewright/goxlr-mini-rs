@@ -1,0 +1,12 @@
+[Unit]
+Description=GoXLR Mini Pure-Rust Control Daemon
+After=sound.target graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/goxlr-minid
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
