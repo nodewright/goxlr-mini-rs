@@ -4,19 +4,22 @@ use goxlr_mini_proto::{InputDevice, IpcRequest, MicEqBand, OutputDevice, Submix}
 use gpui::{App, Context, Div, SharedString, Stateful, Window, div, prelude::*, px, rgb};
 
 use crate::model::{
-    ConnectionBadgeTone, UiState, build_eq_step_request, build_mix_select_request,
-    build_mute_toggle_request, build_reload_soft_pickup_request, build_route_toggle_request,
-    build_volume_step_request, pickup_badge,
+    ConnectionBadgeTone, UiState, available_presets, build_eq_step_request,
+    build_mix_select_request, build_mute_toggle_request, build_preset_apply_request,
+    build_reload_soft_pickup_request, build_route_toggle_request, build_volume_step_request,
+    pickup_badge,
 };
 
 pub struct GoXlrMiniView {
     pub state: UiState,
+    presets: Vec<String>,
 }
 
 impl GoXlrMiniView {
     #[must_use]
     pub fn new(mut state: UiState, cx: &mut Context<Self>) -> Self {
         let _ = state.refresh_from_daemon();
+        let presets = available_presets();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -33,7 +36,7 @@ impl GoXlrMiniView {
             }
         })
         .detach();
-        Self { state }
+        Self { state, presets }
     }
 
     fn send_action(&mut self, req: IpcRequest, cx: &mut Context<Self>) {
@@ -80,6 +83,30 @@ impl Render for GoXlrMiniView {
                     .text_color(rgb(0x9ca3af))
                     .child(self.state.banner.clone()),
             )
+            .when(!self.presets.is_empty(), |root| {
+                root.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x9ca3af))
+                                .child("Presets:"),
+                        )
+                        .children(self.presets.iter().enumerate().map(|(i, name)| {
+                            let target_name = name.clone();
+                            action_btn(("preset-pill", i), target_name.clone(), rgb(0x1f2937))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_action(build_preset_apply_request(&target_name), cx);
+                                }))
+                        })),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -168,6 +195,7 @@ impl GoXlrMiniView {
                         action_btn("refresh", "Refresh", rgb(0x1f2937)).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.state.refresh_from_daemon();
+                                this.presets = available_presets();
                                 cx.notify();
                             },
                         )),
@@ -419,7 +447,14 @@ impl GoXlrMiniView {
                             .child("Mic 6-Band EQ & Dynamics (0x80b)"),
                     )
                     .child(div().text_xs().text_color(rgb(0x9ca3af)).child(format!(
-                        "Gate {} dB | Comp {}:1 @ {} dB",
+                        "{:?} (+48V {}) {} dB | Gate {} dB | Comp {}:1 @ {} dB",
+                        profile.mic.mic_type,
+                        if profile.mic.mic_type.has_phantom_power() {
+                            "ON"
+                        } else {
+                            "OFF"
+                        },
+                        profile.mic.gain_db,
                         profile.mic.gate.threshold_db,
                         profile.mic.comp.ratio,
                         profile.mic.comp.threshold_db

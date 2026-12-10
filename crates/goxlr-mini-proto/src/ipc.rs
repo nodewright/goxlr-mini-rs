@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::firmware::HardwareInfo;
-use crate::mic::{CompressorConfig, GateConfig, MicEqBand};
+use crate::mic::{CompressorConfig, GateConfig, MicEqBand, MicType};
 use crate::mixer::{ChannelId, FaderId, InputDevice, OutputDevice, Submix};
 use crate::profile::MiniProfile;
 use crate::soft_pickup::{PickupStatus, SyncMode};
@@ -88,6 +88,10 @@ pub enum IpcRequest {
     SetMicEq {
         band: MicEqBand,
         gain_db: i8,
+    },
+    SetMicInput {
+        mic_type: MicType,
+        gain_db: u8,
     },
     SetGate(GateConfig),
     SetCompressor(CompressorConfig),

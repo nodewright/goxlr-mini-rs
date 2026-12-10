@@ -470,6 +470,20 @@ impl DaemonController {
                     }
                 }
             }
+            IpcRequest::SetMicInput { mic_type, gain_db } => {
+                self.profile.mic.mic_type = mic_type;
+                self.profile.mic.gain_db = gain_db.clamp(0, 72);
+                let mic = self.profile.mic;
+                match self.with_session(|s| s.set_mic_params(&mic)) {
+                    Ok(()) => IpcResponse::Ack {
+                        command_count: self.command_count,
+                    },
+                    Err(e) => {
+                        self.handle_io_error(&e);
+                        IpcResponse::Error(e.to_string())
+                    }
+                }
+            }
             IpcRequest::SetGate(gate) => {
                 self.profile.mic.gate = gate;
                 let mic = self.profile.mic;
@@ -780,6 +794,59 @@ mod tests {
         assert_eq!(hw_led_cmd.body[4], ButtonLedState::Colour2 as u8);
         assert_eq!(hw_led_cmd.body[22], ButtonLedState::Colour1 as u8);
         assert_eq!(hw_led_cmd.body[23], ButtonLedState::Colour2 as u8);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn set_mic_input_toggles_condenser_phantom_power_and_gain_key() {
+        let tmp = std::env::temp_dir().join(format!("goxlr-daemon-mic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("create tmp");
+
+        let cfg = DaemonConfig {
+            socket_path: tmp.join("goxlr.sock"),
+            profile_path: tmp.join("profile.toml"),
+            mock: true,
+            mock_zero_pacing: true,
+            poll_interval: Duration::from_millis(25),
+        };
+        let mut ctrl = DaemonController::new(&cfg);
+        let stop = AtomicBool::new(false);
+
+        let resp = ctrl.handle_request(
+            IpcRequest::SetMicInput {
+                mic_type: goxlr_mini_proto::MicType::Condenser,
+                gain_db: 30,
+            },
+            &stop,
+        );
+        assert!(matches!(resp, IpcResponse::Ack { .. }));
+
+        let cmds = ctrl.mock_recorded_commands();
+        let cond_cmd = cmds
+            .iter()
+            .rfind(|c| c.category == DcpCategory::SetMicrophoneParameters)
+            .expect("SetMicrophoneParameters for Condenser");
+        assert_eq!(&cond_cmd.body[0..8], &[0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(&cond_cmd.body[8..16], &[2, 0, 0, 0, 0, 0, 30, 0]);
+
+        let resp2 = ctrl.handle_request(
+            IpcRequest::SetMicInput {
+                mic_type: goxlr_mini_proto::MicType::Dynamic,
+                gain_db: 40,
+            },
+            &stop,
+        );
+        assert!(matches!(resp2, IpcResponse::Ack { .. }));
+
+        let cmds2 = ctrl.mock_recorded_commands();
+        let dyn_cmd = cmds2
+            .iter()
+            .rfind(|c| c.category == DcpCategory::SetMicrophoneParameters)
+            .expect("SetMicrophoneParameters for Dynamic");
+        assert_eq!(&dyn_cmd.body[0..8], &[0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&dyn_cmd.body[8..16], &[1, 0, 0, 0, 0, 0, 40, 0]);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

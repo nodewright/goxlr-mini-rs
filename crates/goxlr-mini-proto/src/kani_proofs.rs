@@ -4,6 +4,9 @@ use crate::constants::DCP_MAX_BODY_LEN;
 use crate::dcp::{DcpCategory, DcpHeader, ProtoError, validate_raw_category};
 use crate::firmware::{FirmwareVersion, HardwareInfo};
 use crate::lighting::{MiniAnimationMode, decode_wire_animation_mode, encode_animation_mode};
+use crate::mic::{
+    CompressorConfig, GateConfig, MicEqConfig, MicParams, MicType, encode_mic_param_pairs_fixed,
+};
 use crate::mixer::{RoutingRow, encode_routing_row_lr_fixed};
 use crate::soft_pickup::{FaderPickupState, PICKUP_DEADBAND};
 
@@ -105,6 +108,64 @@ fn proof_hardware_info_24b_roundtrip() {
 
     let raw: [u8; 24] = kani::any();
     assert!(HardwareInfo::decode_sub0_versions(&raw).is_ok());
+}
+
+#[kani::proof]
+fn proof_mic_params_phantom_guard_and_alignment() {
+    let mic_tag: u8 = kani::any();
+    let mic_type = match mic_tag % 3 {
+        0 => MicType::Dynamic,
+        1 => MicType::Condenser,
+        _ => MicType::Jack,
+    };
+
+    let params = MicParams {
+        mic_type,
+        gain_db: kani::any(),
+        bleep_level: kani::any(),
+        eq: MicEqConfig {
+            hz_90_db: kani::any(),
+            hz_250_db: kani::any(),
+            hz_500_db: kani::any(),
+            khz_1_db: kani::any(),
+            khz_3_db: kani::any(),
+            khz_8_db: kani::any(),
+        },
+        gate: GateConfig {
+            threshold_db: kani::any(),
+            attenuation_pct: kani::any(),
+            attack_ms: kani::any(),
+            release_ms: kani::any(),
+        },
+        comp: CompressorConfig {
+            threshold_db: kani::any(),
+            ratio: kani::any(),
+            attack_ms: kani::any(),
+            release_ms: kani::any(),
+            makeup_db: kani::any(),
+        },
+    };
+
+    let buf = encode_mic_param_pairs_fixed(&params);
+    let phantom_key = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+    assert_eq!(phantom_key, 0x0000_0000);
+    if matches!(mic_type, MicType::Condenser) {
+        assert_eq!(&buf[4..8], &[1, 0, 0, 0]);
+    } else {
+        assert_eq!(&buf[4..8], &[0, 0, 0, 0]);
+    }
+
+    let gain_key = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+    let expected_gain_key = match mic_type {
+        MicType::Dynamic => 0x0001,
+        MicType::Condenser => 0x0002,
+        MicType::Jack => 0x0003,
+    };
+    assert_eq!(gain_key, expected_gain_key);
+    assert_eq!(buf[12], 0);
+    assert_eq!(buf[13], 0);
+    let encoded_gain = u16::from_le_bytes([buf[14], buf[15]]);
+    assert!(encoded_gain <= 72);
 }
 
 #[kani::proof]

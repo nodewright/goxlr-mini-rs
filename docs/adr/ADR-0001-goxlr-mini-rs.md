@@ -9,7 +9,7 @@ Broadcast/comms audio runs on the **TC-Helicon GoXLR Mini** (`1220:8fe4`), physi
 
 ## Decision
 1. **`G-P0-1` — Greenfield Clean-Room Workspace (`MIT OR Apache-2.0`):** Implement all protocol codecs, USB transport, daemon, CLI, and GUI from clean-room wire specifications under Rust `1.100.1`. Use pure-Rust `nusb` (`0.2.9`) over Linux `usbfs` ioctls so zero `libusb-1.0-devel` package is required.
-2. **`G-P0-2` — Dedicated Repository:** Host at `/home/nanoninja/Documents/code/EpicBlackWolfZ/goxlr-mini-rs`.
+2. **`G-P0-2` — Dedicated Repository:** Host at `https://github.com/nodewright/goxlr-mini-rs`.
 3. **`G-P0-3` — Control Surfaces in v1:** Deliver `goxlr-minid` (Unix socket daemon + systemd user unit), `goxlrctl` (CLI + TOML profile sync), **and** a minimal Wayland-native **GPUI** (`0.2.2`, `font-kit` + `wayland`, no X11 deps) GUI `goxlr-mini-ui`.
 4. **`G-P0-4` — Soft-Pickup Fader Sync:** On boot/profile load (`SyncMode::SoftPickup`), preserve physical pot positions without sudden gain jumps until each fader physically crosses its software target within deadband (with explicit `apply --force` override when full overwrite is desired).
 

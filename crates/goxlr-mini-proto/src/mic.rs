@@ -233,9 +233,9 @@ const fn gate_attenuation_db(pct: u8) -> i8 {
     GATE_ATTENUATION_DB[idx]
 }
 
-/// Serializes `MicParams` into 18 8-byte `(u32 key, [u8; 4] value)` wire pairs for `0x80b`.
+/// Zero-allocation encoder serializing `MicParams` into 18 8-byte `(u32 key, [u8; 4] value)` wire pairs for `0x80b`.
 #[must_use]
-pub fn encode_mic_param_pairs(params: &MicParams) -> Vec<u8> {
+pub fn encode_mic_param_pairs_fixed(params: &MicParams) -> [u8; 144] {
     let gain_le = u16::from(params.gain_db.clamp(0, 72)).to_le_bytes();
     let gate_attack_idx = nearest_u16_index(&GATE_TIMES_MS, params.gate.attack_ms);
     let gate_release_idx = nearest_u16_index(&GATE_TIMES_MS, params.gate.release_ms);
@@ -305,12 +305,19 @@ pub fn encode_mic_param_pairs(params: &MicParams) -> Vec<u8> {
         ),
     ];
 
-    let mut out = Vec::with_capacity(pairs.len() * 8);
-    for (k, v) in pairs {
-        out.extend_from_slice(&k.to_le_bytes());
-        out.extend_from_slice(&v);
+    let mut out = [0_u8; 144];
+    for (idx, (k, v)) in pairs.iter().enumerate() {
+        let base = idx * 8;
+        out[base..base + 4].copy_from_slice(&k.to_le_bytes());
+        out[base + 4..base + 8].copy_from_slice(v);
     }
     out
+}
+
+/// Serializes `MicParams` into 18 8-byte `(u32 key, [u8; 4] value)` wire pairs for `0x80b`.
+#[must_use]
+pub fn encode_mic_param_pairs(params: &MicParams) -> Vec<u8> {
+    encode_mic_param_pairs_fixed(params).to_vec()
 }
 
 #[cfg(test)]

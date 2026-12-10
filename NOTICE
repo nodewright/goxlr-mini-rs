@@ -1,0 +1,32 @@
+goxlr-mini-rs — Third-Party Acknowledgments & Protocol References
+=====================================================================
+
+`goxlr-mini-rs` is a clean-room pure-Rust controller suite strictly scoped to the
+TC-Helicon GoXLR Mini (`VID 0x1220`, `PID 0x8fe4`), dual-licensed under
+`MIT OR Apache-2.0`. No proprietary TC-Helicon binaries, firmware images,
+or extracted vendor assets are included in this repository.
+
+## Wire Protocol & Community Research Attribution
+
+- **`GoXLR-on-Linux/goxlr-utility`** (MIT License)
+  <https://github.com/GoXLR-on-Linux/goxlr-utility>
+  Clean-room Linux community documentation and reference implementation of GoXLR
+  USB/DCP framing (`0x000`–`0x818`), cold-boot initialization, `0x80f` hardware
+  info layout, stereo Left/Right `0x804` routing slot tables (`22 B` legacy vs.
+  `26 B` Mix2), `0x817` submix byte layouts, `0x80b` Mini 6-band EQ / Gate /
+  Compressor parameter keys (`f32` LE + condenser `+48V` bit), and `0x803`/`0x808`
+  Mini colour map & button-state layouts that informed `goxlr-mini-proto` and
+  resolved live hardware wire mismatches.
+
+## Core Open-Source Rust Crates & Verification Tooling
+
+- **`nusb`** (<https://github.com/kevinmehall/nusb>, MIT / Apache-2.0) —
+  Pure-Rust USB `usbfs` control transport.
+- **`gpui`** (<https://github.com/zed-industries/zed>, Apache-2.0, Zed Industries) —
+  Wayland-native GPU-accelerated UI toolkit (`goxlr-mini-ui`).
+- **`clap`** (MIT / Apache-2.0), **`serde`** & **`serde_json`** (MIT / Apache-2.0),
+  **`toml`** (MIT / Apache-2.0), **`thiserror`** (MIT / Apache-2.0).
+- **Kani Rust Verifier** (<https://github.com/model-checking/kani>, MIT / Apache-2.0) —
+  Bounded model checking for DCP header bounds, Full/flash opcode exclusion,
+  `22 B`/`26 B` routing buffer lengths, `+48V` condenser phantom-power guard,
+  LED animation bounds, and soft-pickup monotonicity.

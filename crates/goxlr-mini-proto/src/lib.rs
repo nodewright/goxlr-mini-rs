@@ -33,7 +33,7 @@ pub use lighting::{
 };
 pub use mic::{
     CompressorConfig, GateConfig, MicEqBand, MicEqConfig, MicParams, MicType,
-    encode_mic_param_pairs,
+    encode_mic_param_pairs, encode_mic_param_pairs_fixed,
 };
 pub use mixer::{
     ChannelId, FaderId, HardwareInputState, InputDevice, MiniButton, OutputDevice, RoutingMatrix,
@@ -41,5 +41,7 @@ pub use mixer::{
     encode_channel_volume, encode_monitored_mix, encode_routing_row, encode_routing_row_lr,
     encode_routing_row_lr_fixed, encode_submix_assignments,
 };
-pub use profile::{MiniProfile, default_profile_path};
+pub use profile::{
+    MiniProfile, default_presets_dir, default_profile_path, list_preset_names, resolve_preset_path,
+};
 pub use soft_pickup::{FaderPickupState, PICKUP_DEADBAND, PickupStatus, SyncMode};

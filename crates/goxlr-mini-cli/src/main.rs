@@ -4,8 +4,9 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use goxlr_mini_proto::{
-    ChannelId, FaderId, InputDevice, IpcRequest, IpcResponse, MicEqBand, OutputDevice,
-    PickupStatus, Submix, SyncMode, default_socket_path, send_ipc_request,
+    ChannelId, FaderId, InputDevice, IpcRequest, IpcResponse, MicEqBand, MicType, OutputDevice,
+    PickupStatus, Submix, SyncMode, default_presets_dir, default_socket_path, list_preset_names,
+    resolve_preset_path, send_ipc_request,
 };
 
 #[derive(Parser, Debug)]
@@ -160,6 +161,33 @@ impl From<EqBandArg> for MicEqBand {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum MicTypeArg {
+    Dynamic,
+    Condenser,
+    Jack,
+}
+
+impl From<MicTypeArg> for MicType {
+    fn from(v: MicTypeArg) -> Self {
+        match v {
+            MicTypeArg::Dynamic => Self::Dynamic,
+            MicTypeArg::Condenser => Self::Condenser,
+            MicTypeArg::Jack => Self::Jack,
+        }
+    }
+}
+
+#[derive(Subcommand, Debug)]
+enum PresetAction {
+    List,
+    Apply {
+        name: String,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     Status {
@@ -203,6 +231,14 @@ enum Command {
     Eq {
         band: EqBandArg,
         gain_db: i8,
+    },
+    Mic {
+        mic_type: MicTypeArg,
+        gain_db: u8,
+    },
+    Preset {
+        #[command(subcommand)]
+        action: PresetAction,
     },
     Shutdown,
 }
@@ -253,6 +289,28 @@ fn main() {
             band: band.into(),
             gain_db,
         },
+        Command::Mic { mic_type, gain_db } => IpcRequest::SetMicInput {
+            mic_type: mic_type.into(),
+            gain_db,
+        },
+        Command::Preset {
+            action: PresetAction::List,
+        } => {
+            for name in list_preset_names(&default_presets_dir()) {
+                println!("{name}");
+            }
+            return;
+        }
+        Command::Preset {
+            action: PresetAction::Apply { name, force },
+        } => IpcRequest::ApplyProfile {
+            path: Some(resolve_preset_path(&name)),
+            mode: if force {
+                SyncMode::ForceApply
+            } else {
+                SyncMode::SoftPickup
+            },
+        },
         Command::Shutdown => IpcRequest::Shutdown,
     };
 
@@ -279,6 +337,12 @@ fn main() {
                 if let Some(ref err) = st.last_error {
                     println!("Last error: {err}");
                 }
+                println!(
+                    "Mic: {:?} (+48V={}) gain={} dB",
+                    st.profile.mic.mic_type,
+                    st.profile.mic.mic_type.has_phantom_power(),
+                    st.profile.mic.gain_db
+                );
                 println!("Monitored Mix: {:?}", st.profile.monitored_mix);
                 for f in &st.faders {
                     let pickup = match f.pickup {

@@ -6,7 +6,7 @@ use goxlr_mini_proto::ipc::ConnectionState;
 use goxlr_mini_proto::{
     ChannelId, DaemonStatus, FaderId, FaderStatusSnapshot, FirmwareVersion, InputDevice,
     IpcRequest, IpcResponse, MicEqBand, MiniProfile, OutputDevice, PickupStatus, Submix, SyncMode,
-    send_ipc_request,
+    default_presets_dir, list_preset_names, resolve_preset_path, send_ipc_request,
 };
 
 /// Client view-model synchronized with `goxlr-minid` over Unix domain sockets.
@@ -216,6 +216,19 @@ pub const fn build_reload_soft_pickup_request() -> IpcRequest {
     }
 }
 
+#[must_use]
+pub fn available_presets() -> Vec<String> {
+    list_preset_names(&default_presets_dir())
+}
+
+#[must_use]
+pub fn build_preset_apply_request(name: &str) -> IpcRequest {
+    IpcRequest::ApplyProfile {
+        path: Some(resolve_preset_path(name)),
+        mode: SyncMode::SoftPickup,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +271,13 @@ mod tests {
                 enabled: true,
             }
         );
+        assert_eq!(
+            build_preset_apply_request("jam-discord"),
+            IpcRequest::ApplyProfile {
+                path: Some(default_presets_dir().join("jam-discord.toml")),
+                mode: SyncMode::SoftPickup,
+            }
+        );
+        let _ = available_presets();
     }
 }
