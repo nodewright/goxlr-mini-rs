@@ -157,8 +157,6 @@ impl<T: UsbTransport> DcpSession<T> {
     }
 
     pub fn set_colour_map(&mut self, scheme: &MiniColourScheme) -> Result<(), UsbError> {
-        let body = encode_colour_map(&self.firmware, scheme);
-        self.send_command(DcpCategory::SetColourMap, 0, &body)?;
         if self.firmware.supports_animations() {
             let anim = encode_animation_mode(
                 scheme.animation_mode,
@@ -168,6 +166,8 @@ impl<T: UsbTransport> DcpSession<T> {
             );
             self.send_command(DcpCategory::SetAnimationMode, 0, &anim)?;
         }
+        let body = encode_colour_map(&self.firmware, scheme);
+        self.send_command(DcpCategory::SetColourMap, 0, &body)?;
         Ok(())
     }
 

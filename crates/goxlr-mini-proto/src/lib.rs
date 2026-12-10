@@ -28,8 +28,8 @@ pub use ipc::{
     send_ipc_request,
 };
 pub use lighting::{
-    MiniAnimationMode, MiniColourScheme, decode_wire_animation_mode, encode_animation_mode,
-    encode_colour_map,
+    ButtonLedState, MiniAnimationMode, MiniColourScheme, build_mini_button_states,
+    decode_wire_animation_mode, encode_animation_mode, encode_colour_map,
 };
 pub use mic::{
     CompressorConfig, GateConfig, MicEqBand, MicEqConfig, MicParams, MicType,

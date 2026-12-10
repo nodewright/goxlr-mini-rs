@@ -13,6 +13,7 @@ use goxlr_mini_proto::ipc::ConnectionState;
 use goxlr_mini_proto::{
     ChannelId, DaemonStatus, FaderId, FaderPickupState, FaderStatusSnapshot, HardwareInfo,
     InputDevice, IpcRequest, IpcResponse, MiniButton, MiniProfile, SyncMode,
+    build_mini_button_states,
 };
 use goxlr_mini_usb::{
     CapturedDcpCommand, DcpSession, MockConfig, MockUsbTransport, NusbTransport, UsbError,
@@ -53,6 +54,7 @@ pub struct DaemonController {
     profile_path: PathBuf,
     pickups: [FaderPickupState; 4],
     prev_button_mask: u32,
+    bleep_pressed: bool,
     mic_level_raw: u16,
     command_count: u64,
     last_error: Option<String>,
@@ -78,6 +80,7 @@ impl DaemonController {
             profile_path: config.profile_path.clone(),
             pickups,
             prev_button_mask: 0,
+            bleep_pressed: false,
             mic_level_raw: 0,
             command_count: 0,
             last_error: None,
@@ -172,6 +175,14 @@ impl DaemonController {
         }
     }
 
+    fn sync_button_leds(&mut self) -> Result<(), UsbError> {
+        let fader_muted =
+            std::array::from_fn(|i| self.profile.channel_muted(self.profile.faders[i]));
+        let cough_muted = self.profile.channel_muted(ChannelId::Mic);
+        let states = build_mini_button_states(fader_muted, self.bleep_pressed, cough_muted);
+        self.with_session(|s| s.set_button_states(&states))
+    }
+
     fn push_full_profile(&mut self, mode: SyncMode) -> Result<(), UsbError> {
         let profile = self.profile.clone();
 
@@ -233,6 +244,7 @@ impl DaemonController {
         self.with_session(|s| s.set_monitored_mix(profile.monitored_mix))?;
         self.with_session(|s| s.set_mic_params(&profile.mic))?;
         self.with_session(|s| s.set_colour_map(&profile.colours))?;
+        self.sync_button_leds()?;
         Ok(())
     }
 
@@ -271,6 +283,7 @@ impl DaemonController {
             }
         }
 
+        let mut leds_dirty = false;
         let rising = hw.button_mask & !self.prev_button_mask;
         self.prev_button_mask = hw.button_mask;
         let mute_buttons = [
@@ -288,7 +301,25 @@ impl DaemonController {
                     self.handle_io_error(&err);
                     return;
                 }
+                leds_dirty = true;
             }
+        }
+        if (rising & (1_u32 << (MiniButton::Cough as u8))) != 0 {
+            let next_mute = !self.profile.channel_muted(ChannelId::Mic);
+            self.profile.set_channel_muted(ChannelId::Mic, next_mute);
+            if let Err(err) = self.with_session(|s| s.set_channel_mute(ChannelId::Mic, next_mute)) {
+                self.handle_io_error(&err);
+                return;
+            }
+            leds_dirty = true;
+        }
+        let bleep_now = hw.is_pressed(MiniButton::Bleep);
+        if bleep_now != self.bleep_pressed {
+            self.bleep_pressed = bleep_now;
+            leds_dirty = true;
+        }
+        if leds_dirty && let Err(err) = self.sync_button_leds() {
+            self.handle_io_error(&err);
         }
     }
 
@@ -334,7 +365,10 @@ impl DaemonController {
                 self.profile.faders[fader.index()] = channel;
                 let target = self.profile.channel_volume(channel);
                 self.pickups[fader.index()].apply_software_target(target, self.profile.sync_mode);
-                match self.with_session(|s| s.set_fader_channel(fader, channel)) {
+                match self
+                    .with_session(|s| s.set_fader_channel(fader, channel))
+                    .and_then(|()| self.sync_button_leds())
+                {
                     Ok(()) => IpcResponse::Ack {
                         command_count: self.command_count,
                     },
@@ -363,7 +397,10 @@ impl DaemonController {
             }
             IpcRequest::SetMute { channel, muted } => {
                 self.profile.set_channel_muted(channel, muted);
-                match self.with_session(|s| s.set_channel_mute(channel, muted)) {
+                match self
+                    .with_session(|s| s.set_channel_mute(channel, muted))
+                    .and_then(|()| self.sync_button_leds())
+                {
                     Ok(()) => IpcResponse::Ack {
                         command_count: self.command_count,
                     },
@@ -531,6 +568,7 @@ trait DynDcpSession {
         &mut self,
         scheme: &goxlr_mini_proto::MiniColourScheme,
     ) -> Result<(), UsbError>;
+    fn set_button_states(&mut self, states: &[u8; 24]) -> Result<(), UsbError>;
 }
 
 impl<T: goxlr_mini_usb::UsbTransport> DynDcpSession for DcpSession<T> {
@@ -567,6 +605,9 @@ impl<T: goxlr_mini_usb::UsbTransport> DynDcpSession for DcpSession<T> {
         scheme: &goxlr_mini_proto::MiniColourScheme,
     ) -> Result<(), UsbError> {
         DcpSession::set_colour_map(self, scheme)
+    }
+    fn set_button_states(&mut self, states: &[u8; 24]) -> Result<(), UsbError> {
+        DcpSession::set_button_states(self, states)
     }
 }
 
@@ -661,5 +702,85 @@ fn handle_client_connection(
         out.push('\n');
         let _ = stream.write_all(out.as_bytes());
         let _ = stream.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use goxlr_mini_proto::{ButtonLedState, DcpCategory};
+
+    #[test]
+    fn emits_animation_before_colour_map_and_syncs_button_leds_on_mute_cough_bleep() {
+        let tmp = std::env::temp_dir().join(format!("goxlr-daemon-leds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("create tmp");
+
+        let cfg = DaemonConfig {
+            socket_path: tmp.join("goxlr.sock"),
+            profile_path: tmp.join("profile.toml"),
+            mock: true,
+            mock_zero_pacing: true,
+            poll_interval: Duration::from_millis(25),
+        };
+        let mut ctrl = DaemonController::new(&cfg);
+        let init_cmds = ctrl.mock_recorded_commands();
+
+        let anim_pos = init_cmds
+            .iter()
+            .position(|c| c.category == DcpCategory::SetAnimationMode)
+            .expect("SetAnimationMode emitted");
+        let colour_pos = init_cmds
+            .iter()
+            .position(|c| c.category == DcpCategory::SetColourMap)
+            .expect("SetColourMap emitted");
+        assert!(anim_pos < colour_pos);
+
+        let init_led_cmd = init_cmds
+            .iter()
+            .rfind(|c| c.category == DcpCategory::SetButtonStates)
+            .expect("initial SetButtonStates emitted");
+        assert_eq!(init_led_cmd.body.len(), 24);
+        assert_eq!(init_led_cmd.body[4], ButtonLedState::Colour2 as u8);
+        assert_eq!(init_led_cmd.body[22], ButtonLedState::Colour2 as u8);
+        assert_eq!(init_led_cmd.body[23], ButtonLedState::Colour2 as u8);
+
+        let stop = AtomicBool::new(false);
+        let resp = ctrl.handle_request(
+            IpcRequest::SetMute {
+                channel: ChannelId::Mic,
+                muted: true,
+            },
+            &stop,
+        );
+        assert!(matches!(resp, IpcResponse::Ack { .. }));
+
+        let after_mute = ctrl.mock_recorded_commands();
+        let mute_led_cmd = after_mute
+            .iter()
+            .rfind(|c| c.category == DcpCategory::SetButtonStates)
+            .expect("SetButtonStates after SetMute");
+        assert_eq!(mute_led_cmd.body[4], ButtonLedState::Colour1 as u8);
+        assert_eq!(mute_led_cmd.body[23], ButtonLedState::Colour1 as u8);
+
+        // Press Cough (unmutes Mic) + Bleep simultaneously via mock USB buttons.
+        if let SessionBackend::Mock(ref mut s) = ctrl.backend {
+            let mask = (1_u32 << (MiniButton::Cough as u8)) | (1_u32 << (MiniButton::Bleep as u8));
+            s.transport_mut().set_button_mask(mask);
+        }
+        ctrl.poll_once();
+        assert!(!ctrl.profile.channel_muted(ChannelId::Mic));
+        assert!(ctrl.bleep_pressed);
+
+        let after_hw = ctrl.mock_recorded_commands();
+        let hw_led_cmd = after_hw
+            .iter()
+            .rfind(|c| c.category == DcpCategory::SetButtonStates)
+            .expect("SetButtonStates after Cough + Bleep");
+        assert_eq!(hw_led_cmd.body[4], ButtonLedState::Colour2 as u8);
+        assert_eq!(hw_led_cmd.body[22], ButtonLedState::Colour1 as u8);
+        assert_eq!(hw_led_cmd.body[23], ButtonLedState::Colour2 as u8);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

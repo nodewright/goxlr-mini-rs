@@ -5,6 +5,58 @@ use serde::{Deserialize, Serialize};
 use crate::dcp::ProtoError;
 use crate::firmware::FirmwareVersion;
 
+/// Button illumination selector written to `0x808` `SetButtonStates` (`24 B`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ButtonLedState {
+    Colour2 = 0x00,
+    Colour1 = 0x01,
+    DimmedColour1 = 0x02,
+    Flashing = 0x03,
+    DimmedColour2 = 0x04,
+}
+
+/// Builds the 24-byte `0x808` `SetButtonStates` buffer for GoXLR Mini hardware buttons.
+#[must_use]
+pub const fn build_mini_button_states(
+    fader_muted: [bool; 4],
+    bleep_active: bool,
+    cough_muted: bool,
+) -> [u8; 24] {
+    let mut out = [ButtonLedState::DimmedColour1 as u8; 24];
+    out[4] = if fader_muted[0] {
+        ButtonLedState::Colour1 as u8
+    } else {
+        ButtonLedState::Colour2 as u8
+    };
+    out[9] = if fader_muted[1] {
+        ButtonLedState::Colour1 as u8
+    } else {
+        ButtonLedState::Colour2 as u8
+    };
+    out[14] = if fader_muted[2] {
+        ButtonLedState::Colour1 as u8
+    } else {
+        ButtonLedState::Colour2 as u8
+    };
+    out[19] = if fader_muted[3] {
+        ButtonLedState::Colour1 as u8
+    } else {
+        ButtonLedState::Colour2 as u8
+    };
+    out[22] = if bleep_active {
+        ButtonLedState::Colour1 as u8
+    } else {
+        ButtonLedState::Colour2 as u8
+    };
+    out[23] = if cough_muted {
+        ButtonLedState::Colour1 as u8
+    } else {
+        ButtonLedState::Colour2 as u8
+    };
+    out
+}
+
 /// Supported GoXLR Mini LED animation modes (excluding Full-only `Ripple = 5`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[repr(u8)]
@@ -73,33 +125,52 @@ impl Default for MiniColourScheme {
     }
 }
 
+fn write_bgra(buf: &mut [u8], slot: usize, rgb: [u8; 3]) {
+    let base = slot * 4;
+    if let Some(dst) = buf.get_mut(base..base + 4) {
+        dst[0] = rgb[2];
+        dst[1] = rgb[1];
+        dst[2] = rgb[0];
+        dst[3] = 0xFF;
+    }
+}
+
 /// Encodes `0x803` `SetColourMap`: `520 B` on firmware `>= 1.1.8.0`, else `328 B`.
 #[must_use]
 pub fn encode_colour_map(fw: &FirmwareVersion, scheme: &MiniColourScheme) -> Vec<u8> {
-    let total_len = if fw.supports_modern_colour_map() {
-        520
-    } else {
-        328
-    };
+    let modern = fw.supports_modern_colour_map();
+    let total_len = if modern { 520 } else { 328 };
     let mut buf = vec![0_u8; total_len];
-    let zones = total_len / 4;
 
-    for z in 0..zones {
-        let base = z * 4;
-        let color = if scheme.blank_mute && matches!(z, 4 | 9 | 14 | 19) {
-            [0x00, 0x00, 0x00]
-        } else if matches!(z, 22 | 23) {
-            scheme.active_button_rgb
-        } else if z % 2 == 0 {
-            scheme.accent_rgb
-        } else {
-            scheme.inactive_button_rgb
-        };
-        buf[base] = color[2];
-        buf[base + 1] = color[1];
-        buf[base + 2] = color[0];
-        buf[base + 3] = 0x00;
+    // InternalLight (8, 9) and LogoX (10, 11) accent illumination.
+    for slot in [8, 9, 10, 11] {
+        write_bgra(&mut buf, slot, scheme.accent_rgb);
     }
+
+    // Fader mute buttons: slot+0 = Colour1 (muted), slot+1 = Colour2 (unmuted/live).
+    for start in [12, 14, 16, 18] {
+        write_bgra(&mut buf, start, scheme.active_button_rgb);
+        write_bgra(&mut buf, start + 1, scheme.accent_rgb);
+    }
+
+    // Physical fader track meters (modern 520 B vs legacy 328 B slot table).
+    let fade_starts = if modern {
+        [20, 34, 48, 62]
+    } else {
+        [20, 22, 24, 26]
+    };
+    for start in fade_starts {
+        write_bgra(&mut buf, start, scheme.accent_rgb);
+        write_bgra(&mut buf, start + 1, scheme.accent_rgb);
+    }
+
+    // Bleep & Cough (MicrophoneMute): slot+0 = Colour1 (active/muted), slot+1 = Colour2 (idle).
+    let (bleep_start, cough_start) = if modern { (126, 128) } else { (78, 80) };
+    write_bgra(&mut buf, bleep_start, scheme.active_button_rgb);
+    write_bgra(&mut buf, bleep_start + 1, scheme.accent_rgb);
+    write_bgra(&mut buf, cough_start, scheme.active_button_rgb);
+    write_bgra(&mut buf, cough_start + 1, scheme.accent_rgb);
+
     buf
 }
 
@@ -116,15 +187,61 @@ mod tests {
         let anim = encode_animation_mode(MiniAnimationMode::RainbowBright, 250, 120, false);
         assert_eq!(anim, [1, 3, 100, 100, 0]);
 
+        let scheme = MiniColourScheme::default();
         let old_fw = FirmwareVersion::new(1, 1, 7, 0);
         let new_fw = FirmwareVersion::new(1, 3, 0, 0);
+
+        let old_map = encode_colour_map(&old_fw, &scheme);
+        assert_eq!(old_map.len(), 328);
+        assert_eq!(old_map[40..44], [0xc8, 0xd4, 0x20, 0xff]);
+        assert_eq!(old_map[48..52], [0x30, 0x3b, 0xff, 0xff]);
+        assert_eq!(old_map[52..56], [0xc8, 0xd4, 0x20, 0xff]);
         assert_eq!(
-            encode_colour_map(&old_fw, &MiniColourScheme::default()).len(),
-            328
+            old_map[80..88],
+            [0xc8, 0xd4, 0x20, 0xff, 0xc8, 0xd4, 0x20, 0xff]
         );
         assert_eq!(
-            encode_colour_map(&new_fw, &MiniColourScheme::default()).len(),
-            520
+            old_map[312..320],
+            [0x30, 0x3b, 0xff, 0xff, 0xc8, 0xd4, 0x20, 0xff]
         );
+        assert_eq!(
+            old_map[320..328],
+            [0x30, 0x3b, 0xff, 0xff, 0xc8, 0xd4, 0x20, 0xff]
+        );
+
+        let new_map = encode_colour_map(&new_fw, &scheme);
+        assert_eq!(new_map.len(), 520);
+        assert_eq!(new_map[40..44], [0xc8, 0xd4, 0x20, 0xff]);
+        assert_eq!(new_map[48..52], [0x30, 0x3b, 0xff, 0xff]);
+        assert_eq!(new_map[52..56], [0xc8, 0xd4, 0x20, 0xff]);
+        assert_eq!(
+            new_map[80..88],
+            [0xc8, 0xd4, 0x20, 0xff, 0xc8, 0xd4, 0x20, 0xff]
+        );
+        assert_eq!(
+            new_map[504..512],
+            [0x30, 0x3b, 0xff, 0xff, 0xc8, 0xd4, 0x20, 0xff]
+        );
+        assert_eq!(
+            new_map[512..520],
+            [0x30, 0x3b, 0xff, 0xff, 0xc8, 0xd4, 0x20, 0xff]
+        );
+    }
+
+    #[test]
+    fn builds_24b_mini_button_led_states() {
+        let states = build_mini_button_states([true, false, true, false], true, true);
+        assert_eq!(states[4], ButtonLedState::Colour1 as u8);
+        assert_eq!(states[9], ButtonLedState::Colour2 as u8);
+        assert_eq!(states[14], ButtonLedState::Colour1 as u8);
+        assert_eq!(states[19], ButtonLedState::Colour2 as u8);
+        assert_eq!(states[22], ButtonLedState::Colour1 as u8);
+        assert_eq!(states[23], ButtonLedState::Colour1 as u8);
+        assert_eq!(states[0], ButtonLedState::DimmedColour1 as u8);
+
+        let clear = build_mini_button_states([false, false, false, false], false, false);
+        assert_eq!(clear[4], ButtonLedState::Colour2 as u8);
+        assert_eq!(clear[22], ButtonLedState::Colour2 as u8);
+        assert_eq!(clear[23], ButtonLedState::Colour2 as u8);
     }
 }

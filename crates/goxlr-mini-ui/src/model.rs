@@ -27,7 +27,10 @@ impl UiState {
         }
     }
 
-    pub fn refresh_from_daemon(&mut self) {
+    pub fn refresh_from_daemon(&mut self) -> bool {
+        let prev_status = self.status.clone();
+        let prev_banner = self.banner.clone();
+
         match send_ipc_request(&self.socket_path, &IpcRequest::GetStatus) {
             Ok(IpcResponse::Status(st)) => {
                 self.banner = if let Some(ref err) = st.last_error {
@@ -59,6 +62,8 @@ impl UiState {
                 );
             }
         }
+
+        self.status != prev_status || self.banner != prev_banner
     }
 
     pub fn dispatch_request(&mut self, req: &IpcRequest) {
@@ -71,7 +76,7 @@ impl UiState {
                 self.banner = String::from("Status updated");
             }
             Ok(IpcResponse::Ack { .. }) => {
-                self.refresh_from_daemon();
+                let _ = self.refresh_from_daemon();
             }
             Err(err) => {
                 self.banner = format!("IPC error: {err}");
@@ -218,7 +223,8 @@ mod tests {
     #[test]
     fn offline_state_reports_offline_badge_without_panicking() {
         let mut ui = UiState::new(PathBuf::from("/tmp/nonexistent-goxlr-mini-test.sock"));
-        ui.refresh_from_daemon();
+        assert!(ui.refresh_from_daemon());
+        assert!(!ui.refresh_from_daemon());
         let (label, tone) = ui.connection_badge();
         assert_eq!(tone, ConnectionBadgeTone::Offline);
         assert_eq!(label, "DAEMON OFFLINE");

@@ -15,8 +15,24 @@ pub struct GoXlrMiniView {
 
 impl GoXlrMiniView {
     #[must_use]
-    pub fn new(mut state: UiState) -> Self {
-        state.refresh_from_daemon();
+    pub fn new(mut state: UiState, cx: &mut Context<Self>) -> Self {
+        let _ = state.refresh_from_daemon();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let res = this.update(cx, |view, cx| {
+                    if view.state.refresh_from_daemon() {
+                        cx.notify();
+                    }
+                });
+                if res.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self { state }
     }
 
@@ -483,7 +499,7 @@ pub fn launch_app(state: UiState) {
                 }),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| GoXlrMiniView::new(state)),
+            |_, cx| cx.new(|cx| GoXlrMiniView::new(state, cx)),
         ) {
             eprintln!("failed to open GoXLR Mini GPUI window: {err}");
             cx.quit();
