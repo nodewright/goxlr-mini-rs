@@ -117,18 +117,30 @@ impl DaemonController {
                     self.handle_io_error(&err);
                     return false;
                 }
+                eprintln!(
+                    "goxlr-minid: connected ({:?}) FW {} serial {}",
+                    self.backend.connection_state(),
+                    self.hardware.firmware,
+                    self.hardware.serial_number
+                );
                 true
             }
             Err(err) => {
+                let msg = err.to_string();
+                if self.last_error.as_deref() != Some(msg.as_str()) {
+                    eprintln!("goxlr-minid: connect failed: {msg}");
+                }
                 self.backend = SessionBackend::Disconnected;
-                self.last_error = Some(err.to_string());
+                self.last_error = Some(msg);
                 false
             }
         }
     }
 
     fn handle_io_error(&mut self, err: &UsbError) {
-        self.last_error = Some(err.to_string());
+        let msg = err.to_string();
+        eprintln!("goxlr-minid: usb error: {msg}");
+        self.last_error = Some(msg);
         if matches!(
             err,
             UsbError::Disconnected | UsbError::DeviceNotFound | UsbError::Timeout

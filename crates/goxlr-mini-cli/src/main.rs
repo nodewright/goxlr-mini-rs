@@ -276,6 +276,9 @@ fn main() {
                     "GoXLR Mini [{:?}] FW {} Serial {}",
                     st.connection, st.hardware.firmware, st.hardware.serial_number
                 );
+                if let Some(ref err) = st.last_error {
+                    println!("Last error: {err}");
+                }
                 println!("Monitored Mix: {:?}", st.profile.monitored_mix);
                 for f in &st.faders {
                     let pickup = match f.pickup {

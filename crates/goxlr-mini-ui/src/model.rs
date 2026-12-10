@@ -30,11 +30,19 @@ impl UiState {
     pub fn refresh_from_daemon(&mut self) {
         match send_ipc_request(&self.socket_path, &IpcRequest::GetStatus) {
             Ok(IpcResponse::Status(st)) => {
-                self.banner = format!(
-                    "Synced (commands={}, profile={})",
-                    st.command_count,
-                    st.profile_path.display()
-                );
+                self.banner = if let Some(ref err) = st.last_error {
+                    format!(
+                        "Error: {err} (commands={}, profile={})",
+                        st.command_count,
+                        st.profile_path.display()
+                    )
+                } else {
+                    format!(
+                        "Synced (commands={}, profile={})",
+                        st.command_count,
+                        st.profile_path.display()
+                    )
+                };
                 self.status = Some(*st);
             }
             Ok(IpcResponse::Ack { command_count }) => {

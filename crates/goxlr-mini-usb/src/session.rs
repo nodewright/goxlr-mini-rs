@@ -12,7 +12,7 @@ use goxlr_mini_proto::{
     HardwareInputState, MicParams, MiniColourScheme, ProtoError, RoutingRow, Submix,
     decode_button_states, decode_response, encode_animation_mode, encode_button_states,
     encode_channel_mute, encode_channel_volume, encode_colour_map, encode_mic_param_pairs,
-    encode_monitored_mix, encode_request, encode_routing_row, encode_submix_assignments,
+    encode_monitored_mix, encode_request, encode_routing_row_lr, encode_submix_assignments,
 };
 
 use crate::transport::{ControlRecipient, ControlSetup, ControlType, UsbError, UsbTransport};
@@ -137,8 +137,10 @@ impl<T: UsbTransport> DcpSession<T> {
         input: goxlr_mini_proto::InputDevice,
         row: &RoutingRow,
     ) -> Result<(), UsbError> {
-        let body = encode_routing_row(&self.firmware, row);
-        self.send_command(DcpCategory::SetRouting, input.wire_sub_index(), &body)?;
+        let (left_sub, right_sub) = input.wire_lr_sub_indices();
+        let (left, right) = encode_routing_row_lr(&self.firmware, row);
+        self.send_command(DcpCategory::SetRouting, left_sub, &left)?;
+        self.send_command(DcpCategory::SetRouting, right_sub, &right)?;
         Ok(())
     }
 
@@ -173,7 +175,7 @@ impl<T: UsbTransport> DcpSession<T> {
         if !self.firmware.supports_submix() {
             return Ok(());
         }
-        let body = encode_submix_assignments(assignments);
+        let body = encode_submix_assignments(&self.firmware, assignments);
         self.send_command(DcpCategory::SetChannelMixes, 0, &body)?;
         Ok(())
     }

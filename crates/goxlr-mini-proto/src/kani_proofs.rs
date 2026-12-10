@@ -2,9 +2,9 @@
 
 use crate::constants::DCP_MAX_BODY_LEN;
 use crate::dcp::{DcpCategory, DcpHeader, ProtoError, validate_raw_category};
-use crate::firmware::FirmwareVersion;
+use crate::firmware::{FirmwareVersion, HardwareInfo};
 use crate::lighting::{MiniAnimationMode, decode_wire_animation_mode, encode_animation_mode};
-use crate::mixer::{RoutingRow, encode_routing_row_fixed};
+use crate::mixer::{RoutingRow, encode_routing_row_lr_fixed};
 use crate::soft_pickup::{FaderPickupState, PICKUP_DEADBAND};
 
 #[kani::proof]
@@ -62,14 +62,49 @@ fn proof_routing_payload_length_invariant() {
         sampler: kani::any(),
         mix2: kani::any(),
     };
-    let (buf, len) = encode_routing_row_fixed(&fw, &row);
+    let (left, right, len) = encode_routing_row_lr_fixed(&fw, &row);
     if fw.supports_mix2_routing() {
         assert_eq!(len, 26);
-        assert!(buf.len() >= len);
+        assert!(left.len() >= len);
+        assert!(right.len() >= len);
     } else {
         assert_eq!(len, 22);
-        assert!(buf.len() >= len);
+        assert!(left.len() >= len);
+        assert!(right.len() >= len);
+        assert_eq!(&left[22..26], &[0, 0, 0, 0]);
+        assert_eq!(&right[22..26], &[0, 0, 0, 0]);
     }
+}
+
+#[kani::proof]
+fn proof_hardware_info_24b_roundtrip() {
+    let fw_major: u16 = kani::any();
+    let fw_minor: u16 = kani::any();
+    let fw_patch: u16 = kani::any();
+    let fw_build: u16 = kani::any();
+    kani::assume(fw_minor < 16);
+    kani::assume(fw_patch < 256);
+
+    let dice_major: u16 = kani::any();
+    let dice_minor: u16 = kani::any();
+    let dice_patch: u16 = kani::any();
+    let dice_build: u16 = kani::any();
+    kani::assume(dice_major < 16);
+    kani::assume(dice_minor < 256);
+    kani::assume(dice_patch < 4096);
+
+    let fpga_count: u32 = kani::any();
+
+    let fw = FirmwareVersion::new(fw_major, fw_minor, fw_patch, fw_build);
+    let dice = FirmwareVersion::new(dice_major, dice_minor, dice_patch, dice_build);
+    let bytes = HardwareInfo::encode_sub0_versions(fw, fpga_count, dice);
+    let decoded = HardwareInfo::decode_sub0_versions(&bytes);
+    assert!(
+        matches!(decoded, Ok((dfw, dfpga, ddice)) if dfw == fw && dfpga == fpga_count && ddice == dice)
+    );
+
+    let raw: [u8; 24] = kani::any();
+    assert!(HardwareInfo::decode_sub0_versions(&raw).is_ok());
 }
 
 #[kani::proof]

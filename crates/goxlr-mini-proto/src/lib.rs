@@ -38,7 +38,8 @@ pub use mic::{
 pub use mixer::{
     ChannelId, FaderId, HardwareInputState, InputDevice, MiniButton, OutputDevice, RoutingMatrix,
     RoutingRow, Submix, decode_button_states, encode_button_states, encode_channel_mute,
-    encode_channel_volume, encode_monitored_mix, encode_routing_row, encode_submix_assignments,
+    encode_channel_volume, encode_monitored_mix, encode_routing_row, encode_routing_row_lr,
+    encode_routing_row_lr_fixed, encode_submix_assignments,
 };
 pub use profile::{MiniProfile, default_profile_path};
 pub use soft_pickup::{FaderPickupState, PICKUP_DEADBAND, PickupStatus, SyncMode};

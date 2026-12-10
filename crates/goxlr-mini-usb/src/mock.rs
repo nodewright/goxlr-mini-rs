@@ -251,13 +251,17 @@ mod tests {
             .expect("set routing");
         assert_eq!(session.transport().interface_0_claims, 1);
 
-        let route_cmd = session
+        let route_cmds: Vec<_> = session
             .transport()
             .recorded_commands
             .iter()
-            .find(|c| c.category == DcpCategory::SetRouting)
-            .expect("routing cmd recorded");
-        assert_eq!(route_cmd.body.len(), 26);
+            .filter(|c| c.category == DcpCategory::SetRouting)
+            .collect();
+        assert_eq!(route_cmds.len(), 2);
+        assert_eq!(route_cmds[0].sub_index, 0x02);
+        assert_eq!(route_cmds[0].body.len(), 26);
+        assert_eq!(route_cmds[1].sub_index, 0x03);
+        assert_eq!(route_cmds[1].body.len(), 26);
     }
 
     #[test]
@@ -285,16 +289,20 @@ mod tests {
         let hw = session.initialize().expect("resync & retry");
         assert_eq!(hw.firmware, FirmwareVersion::new(1, 1, 8, 0));
 
-        // Legacy firmware routing must emit 22 bytes cleanly.
+        // Legacy firmware routing must emit 22 bytes cleanly for both L and R channels.
         session
             .set_routing_row(InputDevice::System, &RoutingRow::default())
             .expect("legacy route");
-        let route_cmd = session
+        let route_cmds: Vec<_> = session
             .transport()
             .recorded_commands
             .iter()
-            .find(|c| c.category == DcpCategory::SetRouting)
-            .expect("route cmd");
-        assert_eq!(route_cmd.body.len(), 22);
+            .filter(|c| c.category == DcpCategory::SetRouting)
+            .collect();
+        assert_eq!(route_cmds.len(), 2);
+        assert_eq!(route_cmds[0].sub_index, 0x08);
+        assert_eq!(route_cmds[0].body.len(), 22);
+        assert_eq!(route_cmds[1].sub_index, 0x09);
+        assert_eq!(route_cmds[1].body.len(), 22);
     }
 }

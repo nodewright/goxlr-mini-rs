@@ -84,18 +84,18 @@ impl ChannelId {
     }
 }
 
-/// Routing matrix input rows (`0x804` DCP `sub_index`).
+/// Routing matrix input rows (`0x804` DCP Left/Right `sub_index` pairs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum InputDevice {
     Microphone = 0x02,
-    LineIn = 0x06,
-    Console = 0x08,
-    System = 0x0a,
-    Game = 0x0c,
-    Chat = 0x0e,
+    LineIn = 0x04,
+    Console = 0x06,
+    System = 0x08,
+    Game = 0x0a,
+    Chat = 0x0c,
+    Music = 0x0e,
     Samples = 0x10,
-    Music = 0x04,
 }
 
 impl InputDevice {
@@ -110,9 +110,17 @@ impl InputDevice {
         Self::Samples,
     ];
 
+    /// Left channel DCP `0x804` `sub_index`.
     #[must_use]
     pub const fn wire_sub_index(self) -> u16 {
         self as u16
+    }
+
+    /// Returns the `(left_sub_index, right_sub_index)` pair for `0x804` routing writes.
+    #[must_use]
+    pub const fn wire_lr_sub_indices(self) -> (u16, u16) {
+        let left = self as u16;
+        (left, left + 1)
     }
 }
 
@@ -139,8 +147,8 @@ impl OutputDevice {
     ];
 }
 
-/// Stereo slot index pairs inside GoXLR Mini `0x804` routing table (`13` u16 LE slots max = `26 B`).
-const ROUTING_ON_VALUE: u16 = 0x2000;
+/// Active channel byte placed at odd Left/Right output offsets in `0x804` routing frames.
+const ROUTING_ON_BYTE: u8 = 0x20;
 
 /// Single input's 13 stereo/routing slots serialized to `22 B` (`< 1.3.0.0`) or `26 B` (`>= 1.3.0.0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -265,53 +273,64 @@ impl RoutingMatrix {
     }
 }
 
-/// Zero-allocation encoder for `0x804` routing rows (`26 B` for `>= 1.3.0.0` vs `22 B` legacy).
+/// Zero-allocation stereo Left/Right encoder for `0x804` (`26 B` for `>= 1.3.0.0`, `22 B` legacy).
 #[must_use]
-pub fn encode_routing_row_fixed(fw: &FirmwareVersion, row: &RoutingRow) -> ([u8; 26], usize) {
-    let mut slots = [0_u16; 13];
+pub fn encode_routing_row_lr_fixed(
+    fw: &FirmwareVersion,
+    row: &RoutingRow,
+) -> ([u8; 26], [u8; 26], usize) {
+    let mut left = [0_u8; 26];
+    let mut right = [0_u8; 26];
+
     if row.headphones {
-        slots[0] = ROUTING_ON_VALUE;
-        slots[1] = ROUTING_ON_VALUE;
+        left[1] = ROUTING_ON_BYTE;
+        right[3] = ROUTING_ON_BYTE;
     }
     if row.broadcast_mix {
-        slots[2] = ROUTING_ON_VALUE;
-        slots[3] = ROUTING_ON_VALUE;
+        left[5] = ROUTING_ON_BYTE;
+        right[7] = ROUTING_ON_BYTE;
     }
     if row.chat_mic {
-        slots[4] = ROUTING_ON_VALUE;
-        slots[5] = ROUTING_ON_VALUE;
+        left[9] = ROUTING_ON_BYTE;
+        right[11] = ROUTING_ON_BYTE;
     }
     if row.sampler {
-        slots[6] = ROUTING_ON_VALUE;
-        slots[7] = ROUTING_ON_VALUE;
+        left[13] = ROUTING_ON_BYTE;
+        right[15] = ROUTING_ON_BYTE;
     }
     if row.line_out {
-        slots[8] = ROUTING_ON_VALUE;
-        slots[9] = ROUTING_ON_VALUE;
+        left[17] = ROUTING_ON_BYTE;
+        right[19] = ROUTING_ON_BYTE;
     }
 
-    let slot_count = if fw.supports_mix2_routing() {
+    let len = if fw.supports_mix2_routing() {
         if row.mix2 {
-            slots[11] = ROUTING_ON_VALUE;
-            slots[12] = ROUTING_ON_VALUE;
+            left[21] = ROUTING_ON_BYTE;
+            right[23] = ROUTING_ON_BYTE;
         }
-        13
+        26
     } else {
-        11
+        22
     };
 
-    let mut buf = [0_u8; 26];
-    let mut idx = 0;
-    while idx < slot_count {
-        let pair = slots[idx].to_le_bytes();
-        buf[idx * 2] = pair[0];
-        buf[idx * 2 + 1] = pair[1];
-        idx += 1;
-    }
-    (buf, slot_count * 2)
+    (left, right, len)
 }
 
-/// Encodes `0x804` routing buffer: **`26 B`** for `>= 1.3.0.0` (Mix2) vs **`22 B`** for `< 1.3.0.0`.
+/// Encodes `(left, right)` `0x804` routing buffers (`26 B` for `>= 1.3.0.0`, `22 B` for `< 1.3.0.0`).
+#[must_use]
+pub fn encode_routing_row_lr(fw: &FirmwareVersion, row: &RoutingRow) -> (Vec<u8>, Vec<u8>) {
+    let (left, right, len) = encode_routing_row_lr_fixed(fw, row);
+    (left[..len].to_vec(), right[..len].to_vec())
+}
+
+/// Zero-allocation Left-channel encoder for `0x804` routing rows (`26 B` vs `22 B`).
+#[must_use]
+pub fn encode_routing_row_fixed(fw: &FirmwareVersion, row: &RoutingRow) -> ([u8; 26], usize) {
+    let (left, _, len) = encode_routing_row_lr_fixed(fw, row);
+    (left, len)
+}
+
+/// Encodes Left-channel `0x804` routing buffer: **`26 B`** for `>= 1.3.0.0` (Mix2) vs **`22 B`** for `< 1.3.0.0`.
 #[must_use]
 pub fn encode_routing_row(fw: &FirmwareVersion, row: &RoutingRow) -> Vec<u8> {
     let (buf, len) = encode_routing_row_fixed(fw, row);
@@ -404,13 +423,22 @@ pub const fn encode_channel_mute(muted: bool) -> [u8; 1] {
     [if muted { 0x01 } else { 0x00 }]
 }
 
-/// Encodes `0x817` `SetChannelMixes` 8-byte mix assignment bitmap across mixable channels.
+/// Encodes `0x817` `SetChannelMixes` `[mix_a, mix_b]` byte arrays (`10 B` with Mix2, else `8 B`).
 #[must_use]
-pub fn encode_submix_assignments(assignments: &[Submix; 8]) -> [u8; 8] {
-    let mut out = [0_u8; 8];
-    for (dst, &mix) in out.iter_mut().zip(assignments.iter()) {
-        *dst = mix as u8;
+pub fn encode_submix_assignments(fw: &FirmwareVersion, assignments: &[Submix; 8]) -> Vec<u8> {
+    const OUTPUT_CODES: [u8; 5] = [2, 4, 6, 8, 10];
+    let count = if fw.supports_mix2_routing() { 5 } else { 4 };
+    let mut mix_a = vec![0xFF_u8; count];
+    let mut mix_b = vec![0xFF_u8; count];
+    for i in 0..count {
+        match assignments[i] {
+            Submix::MixA => mix_a[i] = OUTPUT_CODES[i],
+            Submix::MixB => mix_b[i] = OUTPUT_CODES[i],
+        }
     }
+    let mut out = Vec::with_capacity(count * 2);
+    out.extend_from_slice(&mix_a);
+    out.extend_from_slice(&mix_b);
     out
 }
 
@@ -425,20 +453,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encodes_22b_or_26b_routing_by_firmware_version() {
+    fn encodes_22b_or_26b_lr_routing_by_firmware_version() {
         let row = RoutingRow {
             headphones: true,
             broadcast_mix: true,
+            line_out: true,
             mix2: true,
             ..RoutingRow::default()
         };
         let legacy = FirmwareVersion::new(1, 2, 0, 47);
         let modern = FirmwareVersion::new(1, 3, 0, 0);
 
-        let bytes_22 = encode_routing_row(&legacy, &row);
-        let bytes_26 = encode_routing_row(&modern, &row);
-        assert_eq!(bytes_22.len(), 22);
-        assert_eq!(bytes_26.len(), 26);
-        assert_ne!(&bytes_26[22..26], &[0, 0, 0, 0]);
+        let (l22, r22) = encode_routing_row_lr(&legacy, &row);
+        assert_eq!(l22.len(), 22);
+        assert_eq!(r22.len(), 22);
+        assert_eq!(l22[1], 0x20);
+        assert_eq!(r22[3], 0x20);
+        assert_eq!(l22[5], 0x20);
+        assert_eq!(r22[7], 0x20);
+        assert_eq!(l22[17], 0x20);
+        assert_eq!(r22[19], 0x20);
+
+        let (l26, r26) = encode_routing_row_lr(&modern, &row);
+        assert_eq!(l26.len(), 26);
+        assert_eq!(r26.len(), 26);
+        assert_eq!(l26[21], 0x20);
+        assert_eq!(r26[23], 0x20);
+        assert_eq!(l26[23], 0x00);
+        assert_eq!(r26[21], 0x00);
+    }
+
+    #[test]
+    fn input_device_lr_sub_indices_match_wire_pairs() {
+        assert_eq!(InputDevice::Microphone.wire_lr_sub_indices(), (0x02, 0x03));
+        assert_eq!(InputDevice::LineIn.wire_lr_sub_indices(), (0x04, 0x05));
+        assert_eq!(InputDevice::Console.wire_lr_sub_indices(), (0x06, 0x07));
+        assert_eq!(InputDevice::System.wire_lr_sub_indices(), (0x08, 0x09));
+        assert_eq!(InputDevice::Game.wire_lr_sub_indices(), (0x0a, 0x0b));
+        assert_eq!(InputDevice::Chat.wire_lr_sub_indices(), (0x0c, 0x0d));
+        assert_eq!(InputDevice::Music.wire_lr_sub_indices(), (0x0e, 0x0f));
+        assert_eq!(InputDevice::Samples.wire_lr_sub_indices(), (0x10, 0x11));
+    }
+
+    #[test]
+    fn encodes_submix_assignments_8b_and_10b() {
+        let mut assignments = [Submix::MixA; 8];
+        assignments[1] = Submix::MixB;
+        let legacy = FirmwareVersion::new(1, 2, 0, 47);
+        let modern = FirmwareVersion::new(1, 3, 0, 0);
+
+        assert_eq!(
+            encode_submix_assignments(&legacy, &assignments),
+            vec![2, 0xFF, 6, 8, 0xFF, 4, 0xFF, 0xFF]
+        );
+        assert_eq!(
+            encode_submix_assignments(&modern, &assignments),
+            vec![2, 0xFF, 6, 8, 10, 0xFF, 4, 0xFF, 0xFF, 0xFF]
+        );
     }
 }
