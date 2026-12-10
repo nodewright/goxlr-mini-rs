@@ -14,6 +14,7 @@ path = "src/main.rs"
 clap = { version = "4", features = ["derive"] }
 goxlr-mini-proto = { path = "../goxlr-mini-proto" }
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland"] }
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
 
 [profile.release]
 lto = "thin"
