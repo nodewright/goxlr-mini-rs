@@ -523,9 +523,9 @@ fn action_btn(
 }
 
 pub fn launch_app(state: UiState) {
-    gpui::Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         let bounds = gpui::Bounds::centered(None, gpui::size(px(940.0), px(620.0)), cx);
-        if let Err(err) = cx.open_window(
+        let opening = cx.open_window(
             gpui::WindowOptions {
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -535,11 +535,15 @@ pub fn launch_app(state: UiState) {
                 ..Default::default()
             },
             |_, cx| cx.new(|cx| GoXlrMiniView::new(state, cx)),
-        ) {
-            eprintln!("failed to open GoXLR Mini GPUI window: {err}");
-            cx.quit();
-            return;
-        }
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            if let Err(err) = opening.await {
+                eprintln!("failed to open GoXLR Mini GPUI window: {err}");
+                cx.update(|cx| cx.quit());
+            } else {
+                cx.update(|cx| cx.activate(true));
+            }
+        })
+        .detach();
     });
 }
