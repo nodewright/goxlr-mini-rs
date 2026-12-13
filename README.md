@@ -42,3 +42,7 @@ cargo kani --package goxlr-mini-proto
 - [**Kani Rust Verifier**](https://github.com/model-checking/kani) — Model checking for wire-safety invariants.
 
 See [NOTICE](NOTICE) for complete attributions. Dual-licensed under MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
+
+## Disclaimer & Trademarks
+
+`goxlr-mini-rs` is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by TC-Helicon or Music Tribe. "TC-Helicon" and "GoXLR" are trademarks of Music Tribe Global Brands Ltd., used strictly to identify hardware compatibility.
